@@ -11,12 +11,14 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            pkgs.python3
+            (pkgs.python3.withPackages (ps: [ ps.xlrd ]))  # xlrd：讀單字表原始 xls
             pkgs.ffmpeg
+            pkgs.nodejs
             pkgs.gh
             pkgs.git
           ];
           shellHook = ''
+            echo "產生單字表: python scripts/build_vocab.py"
             echo "產生語音: python scripts/gen_audio.py"
             echo "本機預覽: python -m http.server -d site 8000"
           '';

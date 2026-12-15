@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>背單字</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="bar">
+  <h1>韓文字母發音表</h1>
+  <nav><a href="index.html">發音</a><a href="compose.html">組合</a><a href="practice.html">練習</a><a href="study.html" class="on">背單字</a></nav>
+</div></header>
+<main class="practice study">
+  <div class="stats">
+    <span id="today"></span>
+    <span class="n-new">新字 <b id="nNew">0</b></span>
+    <span class="n-learn">學習中 <b id="nLearn">0</b></span>
+    <span class="n-rev">複習 <b id="nRev">0</b></span>
+    <button class="link" id="openSettings">⚙ 設定</button>
+  </div>
+
+  <div class="settings" id="settings" hidden>
+    <label>每日新字上限 <input type="number" id="setNew" min="0" max="200"></label>
+    <label>每日複習上限 <input type="number" id="setRev" min="0" max="2000"></label>
+    <label>新字來源
+      <select id="setLevel">
+        <option value="A">初級 → 中級</option>
+        <option value="B">只背中級</option>
+      </select>
+    </label>
+    <div class="row-btns">
+      <button id="export">匯出進度</button>
+      <button id="importBtn">匯入進度</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    </div>
+    <fieldset disabled title="第二階段（Cloudflare Worker）才會啟用">
+      <legend>閱讀文章 API（尚未啟用）</legend>
+      <label>Worker 網址 <input type="url" placeholder="https://….workers.dev"></label>
+      <label>通關密碼 <input type="password"></label>
+    </fieldset>
+    <p class="note" id="progressNote"></p>
+  </div>
+
+  <div class="flash" id="flash">
+    <div class="word" id="word"></div>
+    <div class="tags" id="tags"></div>
+    <div class="answer" id="answer" hidden>
+      <div class="meaning" id="zh"></div>
+      <div class="example">
+        <button class="play" id="playEx" title="播放例句（E）">▶</button>
+        <div><div class="ex-ko" id="ex"></div><div class="ex-zh" id="exZh"></div></div>
+      </div>
+    </div>
+    <div class="actions" id="ask">
+      <button id="replay">▶ 發音 <kbd>P</kbd></button>
+      <button class="primary" id="reveal">顯示答案 <kbd>空白鍵</kbd></button>
+    </div>
+    <div class="actions rate" id="rate" hidden>
+      <button class="bad" data-r="1">重來<small></small><kbd>1</kbd></button>
+      <button class="hard" data-r="2">困難<small></small><kbd>2</kbd></button>
+      <button class="ok" data-r="3">良好<small></small><kbd>3</kbd></button>
+      <button class="easy" data-r="4">簡單<small></small><kbd>4</kbd></button>
+    </div>
+    <div class="done" id="done" hidden>
+      <p id="doneMsg"></p>
+      <div id="learned"></div>
+      <button class="primary" id="article" disabled>生成閱讀文章</button>
+      <p class="note">用今天新學的字生成一篇短文：之後串接 Cloudflare Worker＋Gemini 後啟用。</p>
+    </div>
+  </div>
+  <p class="note">先看韓文想意思，再按「顯示答案」，依記得的程度評分：重來（想不起來）、困難、良好、簡單。按鈕下方是下次複習的時間。</p>
+</main>
+<script src="hangul.js"></script>
+<script src="srs.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const SETTINGS_KEY = "ko-srs-settings";
+const store = SRS.localStore();
+let vocab = [], byId = {}, words = [], state = store.load(), settings, queue, cur = null, timer = null;
+
+function loadSettings() {
+  const d = { newPerDay: 10, revPerDay: 100, level: "A" };
+  try { return { ...d, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) }; } catch { return d; }
+}
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+// 可背的字：已有中文意思的字，依設定的來源與單字表順序
+function pool() {
+  const ready = vocab.filter((w) => w.zh);
+  return settings.level === "B" ? ready.filter((w) => w.level === "B") : ready;
+}
+
+const audio = (w, ex) => `audio/words/${w.id}${ex ? "e" : ""}.mp3`;
+
+// 在例句中標出本字（動詞、形容詞只比對詞幹）
+function highlight(ex, ko) {
+  const stem = ko.length > 1 && ko.endsWith("다") ? ko.slice(0, -1) : ko;
+  const i = ex.indexOf(stem);
+  if (i < 0) return esc(ex);
+  return esc(ex.slice(0, i)) + `<b>${esc(stem)}</b>` + esc(ex.slice(i + stem.length));
+}
+
+function refresh() {
+  clearTimeout(timer);
+  const now = Date.now();
+  queue = SRS.buildQueue(state, words, settings, now);
+  $("nNew").textContent = queue.fresh.length;
+  $("nLearn").textContent = queue.learning.length;
+  $("nRev").textContent = queue.review.length;
+  const day = state.days[queue.today] || { newIds: [], rev: 0 };
+  $("today").textContent = `今天已學 ${day.newIds.length} 新字・複習 ${day.rev}`;
+  cur = SRS.pick(queue, state, now);
+  $("answer").hidden = true;
+  $("rate").hidden = true;
+  $("done").hidden = !!cur;
+  $("ask").hidden = !cur;
+  $("tags").hidden = !cur;
+  if (!cur) return showDone(day, now);
+  $("word").textContent = cur.ko;
+  const c = state.cards[cur.id];
+  const kind = !c ? "新字" : c.s === "review" ? "複習" : "學習中";
+  $("tags").innerHTML = `<span class="tag">${kind}</span><span class="tag">${cur.level === "A" ? "初級" : "中級"}</span>`;
+  H.play(audio(cur));
+}
+
+function showDone(day, now) {
+  $("word").textContent = "🎉";
+  const nextLearn = queue.learning.length ? state.cards[queue.learning[0].id].due : 0;
+  if (nextLearn) {
+    const min = Math.max(1, Math.ceil((nextLearn - now) / 60e3));
+    $("doneMsg").textContent = `還有 ${queue.learning.length} 張學習中的卡片，約 ${min} 分鐘後再複習。`;
+    timer = setTimeout(refresh, nextLearn - now - SRS.CFG.learnAheadMin * 60e3 + 1000);
+  } else if (!pool().length) {
+    $("doneMsg").textContent = "這個範圍的單字還沒有中文翻譯（中級單字之後用 Gemini 補上）。";
+  } else {
+    $("doneMsg").textContent = "今天的卡片都背完了！";
+  }
+  const learned = day.newIds.map((id) => byId[id]).filter(Boolean);
+  $("learned").innerHTML = learned.length
+    ? `<h3>今天新學的 ${learned.length} 個字</h3><ul class="learned">` +
+      learned.map((w) => `<li><button class="play" data-id="${w.id}">▶</button><b>${esc(w.ko)}</b> ${esc(w.zh)}</li>`).join("") + "</ul>"
+    : "";
+  $("learned").querySelectorAll("button[data-id]").forEach((b) => {
+    b.onclick = () => H.play(audio(byId[b.dataset.id]));
+  });
+}
+
+function reveal() {
+  if (!cur || !$("answer").hidden) return;
+  $("zh").innerHTML = `<span class="pos">${esc(cur.pos)}</span>${esc(cur.zh)}`;
+  $("ex").innerHTML = highlight(cur.ex, cur.ko);
+  $("exZh").textContent = cur.exZh;
+  const labels = SRS.preview(state.cards[cur.id], Date.now());
+  $("rate").querySelectorAll("button").forEach((b, i) => { b.querySelector("small").textContent = labels[i]; });
+  $("answer").hidden = false;
+  $("ask").hidden = true;
+  $("rate").hidden = false;
+}
+
+function rate(r) {
+  if (!cur || $("rate").hidden) return;
+  const now = Date.now();
+  SRS.record(state, cur.id, r, now);
+  store.saveReview(state, cur.id, r, now);
+  refresh();
+}
+
+function progressNote() {
+  const ready = pool();
+  const seen = ready.filter((w) => state.cards[w.id]).length;
+  const left = ready.length - seen;
+  const days = settings.newPerDay ? Math.ceil(left / settings.newPerDay) : "∞";
+  $("progressNote").textContent = `可背單字 ${ready.length} 個，已學 ${seen} 個；以每天 ${settings.newPerDay} 個新字計算，還需約 ${days} 天。`;
+}
+
+function applySettings() {
+  settings.newPerDay = Math.max(0, Math.min(200, parseInt($("setNew").value) || 0));
+  settings.revPerDay = Math.max(0, Math.min(2000, parseInt($("setRev").value) || 0));
+  settings.level = $("setLevel").value;
+  saveSettings();
+  words = pool();
+  progressNote();
+  refresh();
+}
+
+$("openSettings").onclick = () => { $("settings").hidden = !$("settings").hidden; };
+["setNew", "setRev", "setLevel"].forEach((id) => { $(id).onchange = applySettings; });
+$("export").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([store.export(state)], { type: "application/json" }));
+  a.download = `korean-srs-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f || !confirm("匯入會覆蓋目前的背誦進度，確定嗎？")) return;
+  try {
+    state = store.import(await f.text());
+    progressNote();
+    refresh();
+  } catch (err) {
+    alert(`匯入失敗：${err.message}`);
+  }
+};
+$("reveal").onclick = reveal;
+$("replay").onclick = () => cur && H.play(audio(cur));
+$("playEx").onclick = () => cur && H.play(audio(cur, true));
+$("rate").querySelectorAll("button").forEach((b) => { b.onclick = () => rate(+b.dataset.r); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, select, textarea")) return;
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); $("answer").hidden ? reveal() : rate(SRS.GOOD); }
+  else if ("1234".includes(k) && k) rate(+k);
+  else if (k === "p") $("replay").click();
+  else if (k === "e" && !$("answer").hidden) $("playEx").click();
+});
+// 回到分頁時重新計算（例如隔天、學習卡到期）
+document.addEventListener("visibilitychange", () => { if (!document.hidden && vocab.length) refresh(); });
+
+settings = loadSettings();
+$("setNew").value = settings.newPerDay;
+$("setRev").value = settings.revPerDay;
+$("setLevel").value = settings.level;
+fetch("vocab.json")
+  .then((r) => r.json())
+  .then((data) => {
+    vocab = data;
+    byId = Object.fromEntries(vocab.map((w) => [w.id, w]));
+    words = pool();
+    progressNote();
+    refresh();
+  })
+  .catch(() => { $("word").textContent = "單字表載入失敗"; });
+</script>
+</body>
+</html>

@@ -1,8 +1,11 @@
-"""用 Google Cloud Text-to-Speech 產生韓文音節（代表音尾音，涵蓋全部 11,172 字的發音）與子音名稱的 mp3。
+"""用 Google Cloud Text-to-Speech 產生 mp3：
+- 韓文音節（代表音尾音，涵蓋全部 11,172 字的發音）與子音名稱 → site/audio/
+- 背單字用的單字與例句（site/vocab.json 中已有中文意思的字）→ site/audio/words/<id>.mp3、<id>e.mp3
 
 金鑰從環境變數 GOOGLE_TTS_KEY 或 .tts/google_key 讀取（.tts/ 已 gitignore）。
-已存在的檔案會跳過，可中斷後重跑。
-用法: python scripts/gen_audio.py [--force]
+已存在的檔案會跳過，可中斷後重跑。送出前會先顯示本次要合成的字元數，
+超過每月免費額度的 80% 時要求確認。
+用法: python scripts/gen_audio.py [--force] [--yes]
 """
 import asyncio
 import base64
@@ -18,6 +21,9 @@ CONCURRENCY = 4
 PROJECT = Path(__file__).resolve().parent.parent
 OUT = PROJECT / "site" / "audio"
 KEY_FILE = PROJECT / ".tts" / "google_key"
+VOCAB = PROJECT / "site" / "vocab.json"
+# Google Cloud TTS Standard 語音每月免費字元數（以官網定價頁為準：cloud.google.com/text-to-speech/pricing）
+FREE_CHARS_PER_MONTH = 4_000_000
 API = "https://texttospeech.googleapis.com/v1/text:synthesize"
 
 # 19 個子音名稱（順序同初聲）
@@ -38,6 +44,23 @@ def jobs():
             yield chr(cp), OUT / f"{cp:04X}.mp3"
     for i, name in enumerate(CONSONANT_NAMES):
         yield name, OUT / f"name{i}.mp3"
+    if VOCAB.exists():
+        for w in json.loads(VOCAB.read_text(encoding="utf-8")):
+            if w["zh"]:
+                yield w["ko"], OUT / "words" / f"{w['id']}.mp3"
+                if w["ex"]:
+                    yield w["ex"], OUT / "words" / f"{w['id']}e.mp3"
+
+
+def usage_check(todo, assume_yes: bool):
+    """流量提醒：顯示本次字元數，並與每月免費額度比較。"""
+    chars = sum(len(t) for t, _ in todo)
+    pct = chars / FREE_CHARS_PER_MONTH * 100
+    print(f"本次約 {chars:,} 字元，約佔 Standard 語音每月免費額度 {FREE_CHARS_PER_MONTH:,} 字元的 {pct:.1f}%")
+    print("（同一個月內其他用量也會計入，實際用量請到 Google Cloud 主控台查看）")
+    if pct >= 80 and not assume_yes:
+        if input("已接近或超過免費額度，仍要繼續嗎？[y/N] ").strip().lower() != "y":
+            sys.exit("已取消")
 
 
 def synthesize(text: str, key: str) -> bytes:
@@ -79,9 +102,12 @@ async def main():
     if not key:
         sys.exit("找不到 Google API 金鑰：請設定 GOOGLE_TTS_KEY 或建立 .tts/google_key")
     force = "--force" in sys.argv
-    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "words").mkdir(parents=True, exist_ok=True)
     todo = [(t, p) for t, p in jobs() if force or not p.exists()]
     print(f"待產生 {len(todo)} 個")
+    if not todo:
+        return
+    usage_check(todo, "--yes" in sys.argv)
     sem = asyncio.Semaphore(CONCURRENCY)
     tasks = [make(t, p, sem, key) for t, p in todo]
     ok = 0
