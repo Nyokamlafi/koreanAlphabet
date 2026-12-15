@@ -1,5 +1,5 @@
 # 名稱必須與 Cloudflare 上的 Worker 專案名稱相同（Workers Builds 會檢查）
-name = "korean-alphabet"
+name = "koreanalphabet"
 main = "src/index.js"
 compatibility_date = "2026-12-08"
 
