@@ -2,3 +2,10 @@ result
 __pycache__/
 .tts/
 .cache/
+
+# Cloudflare Worker：本機金鑰與 wrangler 暫存
+.dev.vars*
+.wrangler/
+
+# 本機檢查 .dev.vars 用，不提交
+scripts/check_vars.py

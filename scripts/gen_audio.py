@@ -2,7 +2,7 @@
 - 韓文音節（代表音尾音，涵蓋全部 11,172 字的發音）與子音名稱 → site/audio/
 - 背單字用的單字與例句（site/vocab.json 中已有中文意思的字）→ site/audio/words/<id>.mp3、<id>e.mp3
 
-金鑰從環境變數 GOOGLE_TTS_KEY 或 .tts/google_key 讀取（.tts/ 已 gitignore）。
+金鑰從環境變數 GOOGLE_TTS_KEY 或 worker/.dev.vars 的 GOOGLE_TTS_KEY 讀取（.dev.vars 已 gitignore）。
 已存在的檔案會跳過，可中斷後重跑。送出前會先顯示本次要合成的字元數，
 超過每月免費額度的 80% 時要求確認。
 用法: python scripts/gen_audio.py [--force] [--yes]
@@ -20,7 +20,7 @@ VOICE = "ko-KR-Standard-D"
 CONCURRENCY = 4
 PROJECT = Path(__file__).resolve().parent.parent
 OUT = PROJECT / "site" / "audio"
-KEY_FILE = PROJECT / ".tts" / "google_key"
+DEV_VARS = PROJECT / "worker" / ".dev.vars"
 VOCAB = PROJECT / "site" / "vocab.json"
 # Google Cloud TTS Standard 語音每月免費字元數（以官網定價頁為準：cloud.google.com/text-to-speech/pricing）
 FREE_CHARS_PER_MONTH = 4_000_000
@@ -50,6 +50,17 @@ def jobs():
                 yield w["ko"], OUT / "words" / f"{w['id']}.mp3"
                 if w["ex"]:
                     yield w["ex"], OUT / "words" / f"{w['id']}e.mp3"
+
+
+def dev_var(name: str) -> str:
+    """從 worker/.dev.vars（KEY=VALUE 格式）讀取一個值。"""
+    if not DEV_VARS.exists():
+        return ""
+    for line in DEV_VARS.read_text(encoding="utf-8").splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k.strip() == name:
+            return v.split(" #")[0].strip().strip("\"'")
+    return ""
 
 
 def usage_check(todo, assume_yes: bool):
@@ -98,9 +109,9 @@ async def make(text: str, dst: Path, sem: asyncio.Semaphore, key: str):
 
 
 async def main():
-    key = os.environ.get("GOOGLE_TTS_KEY") or (KEY_FILE.read_text().strip() if KEY_FILE.exists() else "")
+    key = os.environ.get("GOOGLE_TTS_KEY") or dev_var("GOOGLE_TTS_KEY")
     if not key:
-        sys.exit("找不到 Google API 金鑰：請設定 GOOGLE_TTS_KEY 或建立 .tts/google_key")
+        sys.exit("找不到 Google API 金鑰：請在 worker/.dev.vars 填入 GOOGLE_TTS_KEY，或設定環境變數 GOOGLE_TTS_KEY")
     force = "--force" in sys.argv
     (OUT / "words").mkdir(parents=True, exist_ok=True)
     todo = [(t, p) for t, p in jobs() if force or not p.exists()]

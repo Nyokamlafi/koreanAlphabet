@@ -52,7 +52,7 @@ node --test scripts/test_srs.mjs   # 間隔重複計算的測試
 - 單字表：`build_vocab.py` 下載原始資料到 `.cache/vocab/`（已 gitignore），合併 `scripts/vocab_zh.tsv` 的中文意思與例句翻譯後輸出 `site/vocab.json`；`--todo N` 列出尚未翻譯的字
 - 流量提醒：`gen_audio.py` 送出前會顯示本次要合成的字元數與佔每月免費額度的比例，超過 80% 時要求確認（`--yes` 略過）
 
-- 語音金鑰：在 Google Cloud 啟用 Cloud Text-to-Speech API 並建立 API 金鑰，存到 `.tts/google_key`（已 gitignore）或設定環境變數 `GOOGLE_TTS_KEY`
+- 語音金鑰：在 Google Cloud 啟用 Cloud Text-to-Speech API 並建立 API 金鑰（API 限制只開 Text-to-Speech），填入 `worker/.dev.vars` 的 `GOOGLE_TTS_KEY=`（已 gitignore）或設定環境變數 `GOOGLE_TTS_KEY`；`python3 scripts/check_vars.py` 可檢查各金鑰是否可用（只顯示結果，不顯示金鑰）
 - 部署：push 到 `main` 後，GitHub Actions 會自動將 `site/` 發佈到 GitHub Pages
 
 ## 資料來源

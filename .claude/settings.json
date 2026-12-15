@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/.dev.vars*)",
+      "Read(./.tts/google_key)",
+      "Bash(cat *.dev.vars*)",
+      "Bash(cat *google_key*)"
+    ]
+  }
+}
