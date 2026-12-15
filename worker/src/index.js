@@ -22,6 +22,23 @@ class HttpError extends Error {
 }
 
 let schemaReady = false;
+const REQUIRED = ["TURSO_URL", "TURSO_AUTH_TOKEN", "APP_TOKEN", "GEMINI_API_KEY", "GOOGLE_TTS_KEY"];
+
+// 去掉貼上祕密時多出的前後空白與引號
+const tidy = (v) => String(v ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+
+// 檢查祕密是否齊全；只回報缺少的名稱，不回報任何值
+function loadEnv(raw) {
+  const env = { ...raw };
+  for (const k of REQUIRED) env[k] = tidy(raw[k]);
+  const missing = REQUIRED.filter((k) => !env[k]);
+  if (missing.length) throw new HttpError(500, `Worker 設定不完整，缺少祕密：${missing.join("、")}`);
+  if (!/^(libsql|https):\/\//.test(env.TURSO_URL)) {
+    throw new HttpError(500, "TURSO_URL 格式不對，應為 libsql://<資料庫>-<組織>.turso.io");
+  }
+  return env;
+}
+
 function db(env) {
   return createClient({ url: env.TURSO_URL, authToken: env.TURSO_AUTH_TOKEN });
 }
@@ -349,7 +366,8 @@ async function postTts(client, env, body) {
 }
 
 // ---------- 路由 ----------
-async function route(req, env) {
+async function route(req, rawEnv) {
+  const env = loadEnv(rawEnv);
   const url = new URL(req.url);
   const client = db(env);
   await ensureSchema(client);
