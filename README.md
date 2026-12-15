@@ -2,7 +2,7 @@
 
 給中文使用者的韓文（한글）發音學習網站，每個字都能點擊聽發音，並附羅馬拼音與注音近似音。
 
-👉 **https://iansu231201.github.io/koreanAlphabet/**
+👉 **https://nyokamlafi.github.io/koreanAlphabet/**
 
 ## 功能
 

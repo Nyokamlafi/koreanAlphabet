@@ -9,7 +9,7 @@ GEMINI_MODEL = "gemini-flash-latest"
 # 主模型太忙（503）時依序改用的模型
 GEMINI_FALLBACK_MODELS = "gemini-flash-lite-latest,gemini-2.5-flash"
 TTS_VOICE = "ko-KR-Standard-D"
-ALLOWED_ORIGINS = "https://iansu231201.github.io,http://localhost:8000"
+ALLOWED_ORIGINS = "https://nyokamlafi.github.io,http://localhost:8000"
 # 每日上限的「天花板」：網頁設定只能在這個範圍內調整，避免通關密碼外流時被調高
 MAX_ARTICLE_PER_DAY = "30"
 MAX_TTS_PER_DAY = "1000"
