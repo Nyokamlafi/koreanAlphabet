@@ -17,6 +17,7 @@
     <span class="n-new">新字 <b id="nNew">0</b></span>
     <span class="n-learn">學習中 <b id="nLearn">0</b></span>
     <span class="n-rev">複習 <b id="nRev">0</b></span>
+    <button class="link" id="articleTop" hidden>📖 文章</button>
     <button class="link" id="openSettings">⚙ 設定</button>
   </div>
   <div class="sync-bar">
@@ -144,6 +145,7 @@ function refresh() {
   const day = state.days[queue.today] || { newIds: [], rev: 0 };
   $("today").textContent = `今天已學 ${day.newIds.length} 新字・複習 ${day.rev}`;
   cur = SRS.pick(queue, state, now);
+  updateArticleButton();
   $("answer").hidden = true;
   $("rate").hidden = true;
   $("done").hidden = !!cur;
@@ -295,9 +297,27 @@ function updateArticleButton() {
   else if (!quotaLeft("article")) why = "今天的文章額度已用完，明天再來，或到設定調高上限。";
   $("article").disabled = !!why;
   $("articleNote").textContent = why || `用今天新學的 ${Math.min(n, 30)} 個字，加上已學過的字寫一篇短文。`;
+  // 上方的「📖 文章」：今天學過新字就能用，不必等學習中的卡片複習完
+  $("articleTop").hidden = !API.configured() || !n;
+  $("articleTop").title = why || "用今天新學的字生成閱讀文章";
 }
 
-$("article").onclick = async () => {
+// 今天已生成過的文章
+const todaysArticles = () => server.articles.filter((a) => SRS.dayIndex(a.created) === SRS.dayIndex(Date.now()));
+
+$("articleTop").onclick = async () => {
+  const done = todaysArticles();
+  if (done.length && !confirm(`今天已經生成過 ${done.length} 篇。\n按「確定」用今天的新字再生成一篇；按「取消」打開最新的一篇。`)) {
+    try { showArticle(await API.getArticle(done[0].id)); } catch (e) { alert(e.message); }
+    return;
+  }
+  if ($("articleTop").title !== "用今天新學的字生成閱讀文章") return alert($("articleTop").title);
+  generateArticle();
+};
+
+$("article").onclick = () => generateArticle();
+
+async function generateArticle() {
   const fresh = todayNew().slice(0, 30);
   const known = Object.entries(state.cards)
     .filter(([id, c]) => c.s === "review" && byId[id] && !fresh.some((w) => w.id === +id))
@@ -305,7 +325,9 @@ $("article").onclick = async () => {
     .slice(0, 300)
     .map(([id]) => byId[id].ko);
   $("article").disabled = true;
+  $("articleTop").disabled = true;
   $("articleNote").textContent = "生成中，約需 10～30 秒…";
+  setSync("文章生成中，約需 10～30 秒…", "muted");
   try {
     const a = await API.article(fresh.map((w) => ({ id: w.id, ko: w.ko, zh: w.zh })), [...new Set(known)], settings.level);
     if (server.usage) server.usage.article.used++;
@@ -313,11 +335,15 @@ $("article").onclick = async () => {
     renderUsage();
     renderPast();
     showArticle(a);
+    setSync("文章已生成", "ok");
   } catch (e) {
     $("articleNote").textContent = `生成失敗：${e.message}`;
+    setSync(`文章生成失敗：${e.message}`, "warn");
     $("article").disabled = false;
+  } finally {
+    $("articleTop").disabled = false;
   }
-};
+}
 
 const ttsCache = new Map();
 async function playSentence(text, btn) {
