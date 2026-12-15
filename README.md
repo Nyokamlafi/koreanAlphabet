@@ -22,10 +22,11 @@
 
 ### 背單字
 仿照 Anki 的間隔重複（SM-2）背韓語單字。先看韓文想意思，再顯示中文、詞性、例句和發音，依記得的程度評「重來／困難／良好／簡單」，系統會安排下次複習的時間（學習步驟 1 分 → 10 分，之後 1 天、數天、數週…）。
-- 單字表：國立國語院〈한국어 학습용 어휘 목록〉初級 982 詞（中級 2,111 詞的中文翻譯尚未完成）
-- 設定：每日新字上限、每日複習上限、新字來源（初級 → 中級／只背中級）
-- 進度存在瀏覽器（localStorage），可匯出／匯入 JSON 備份；每天凌晨 4 點換日
-- 背完後列出今天新學的字；「用新字生成閱讀文章」之後串接 Cloudflare Worker＋Gemini 再啟用
+- 單字表：國立國語院〈한국어 학습용 어휘 목록〉初級 982 詞、中級 2,111 詞（中級的中文翻譯以 `build_vocab.py --translate` 產生）
+- 設定：每日新字上限、每日複習上限、新字來源（初級 → 中級／只背中級）；每天凌晨 4 點換日
+- 進度存在瀏覽器，可匯出／匯入 JSON 備份；設定 Cloudflare Worker 後同步到 Turso，手機和電腦進度一致，離線時評分會暫存、恢復連線後補送
+- 閱讀文章：背完後用今天新學的字，透過 Gemini 生成一篇短文；新字醒目標示、點了顯示意思，可切換中文翻譯、逐句播放（Google TTS）
+- 流量提醒：頁面顯示今日文章與語音用量／上限，用到 80% 提醒、用完停用；上限可在設定調整（不超過 Worker 設定的天花板）
 
 ## 發音說明
 
@@ -54,6 +55,28 @@ node --test scripts/test_srs.mjs   # 間隔重複計算的測試
 
 - 語音金鑰：在 Google Cloud 啟用 Cloud Text-to-Speech API 並建立 API 金鑰（API 限制只開 Text-to-Speech），填入 `worker/.dev.vars` 的 `GOOGLE_TTS_KEY=`（已 gitignore）或設定環境變數 `GOOGLE_TTS_KEY`；`python3 scripts/check_vars.py` 可檢查各金鑰是否可用（只顯示結果，不顯示金鑰）
 - 部署：push 到 `main` 後，GitHub Actions 會自動將 `site/` 發佈到 GitHub Pages
+
+## 雲端同步與閱讀文章（Cloudflare Worker）
+
+`worker/` 是背單字的後端，保管所有金鑰，代為存取 Turso（進度）、Gemini（文章）、Google TTS（文章語音）。所有請求都要帶通關密碼；同一 IP 每天密碼錯 20 次會暫時封鎖；文章與語音有每日上限。
+
+1. 準備金鑰（建議每把只開需要的 API）
+   - `GEMINI_API_KEY`：Google AI Studio。免費額度只適用於**未啟用帳單**的專案
+   - `GOOGLE_TTS_KEY`：已啟用 Cloud Text-to-Speech 的 Google Cloud 專案，API 限制只開 Text-to-Speech
+   - `TURSO_URL`、`TURSO_AUTH_TOKEN`：`turso db create`、`turso db tokens create <資料庫>`
+   - `APP_TOKEN`：自訂通關密碼，建議 20 字以上（`openssl rand -base64 24`）
+2. 本機：把上面五項寫進 `worker/.dev.vars`（已 gitignore），`python3 scripts/check_vars.py` 檢查是否都能用（只顯示結果）
+3. 本機測試：`cd worker && npm install && npx wrangler dev`（http://localhost:8787）
+4. 部署（在自己的終端機執行，金鑰不會顯示）：
+   ```bash
+   cd worker
+   npx wrangler login
+   for k in GEMINI_API_KEY GOOGLE_TTS_KEY TURSO_URL TURSO_AUTH_TOKEN APP_TOKEN; do npx wrangler secret put $k; done
+   npx wrangler deploy
+   ```
+5. 網站「背單字 → ⚙ 設定」填入 Worker 網址與通關密碼，按「儲存並同步」。第一次同步時，若雲端還沒有進度，會把這台裝置的進度搬上去
+
+資料表在第一次請求時自動建立。非機密設定（模型、語音、允許的網址、每日上限天花板、時區）在 `worker/wrangler.toml`。
 
 ## 資料來源
 

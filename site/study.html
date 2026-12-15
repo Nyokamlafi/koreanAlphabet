@@ -19,6 +19,10 @@
     <span class="n-rev">複習 <b id="nRev">0</b></span>
     <button class="link" id="openSettings">⚙ 設定</button>
   </div>
+  <div class="sync-bar">
+    <span id="syncStatus"></span>
+    <span id="usage"></span>
+  </div>
 
   <div class="settings" id="settings" hidden>
     <label>每日新字上限 <input type="number" id="setNew" min="0" max="200"></label>
@@ -34,10 +38,14 @@
       <button id="importBtn">匯入進度</button>
       <input type="file" id="importFile" accept="application/json,.json" hidden>
     </div>
-    <fieldset disabled title="第二階段（Cloudflare Worker）才會啟用">
-      <legend>閱讀文章 API（尚未啟用）</legend>
-      <label>Worker 網址 <input type="url" placeholder="https://….workers.dev"></label>
-      <label>通關密碼 <input type="password"></label>
+    <fieldset>
+      <legend>雲端同步與閱讀文章（Cloudflare Worker）</legend>
+      <label>Worker 網址 <input type="url" id="apiUrl" placeholder="https://….workers.dev"></label>
+      <label>通關密碼 <input type="password" id="apiToken" autocomplete="current-password"></label>
+      <div class="row-btns"><button id="apiSave">儲存並同步</button><button id="apiClear">清除</button></div>
+      <label>每日文章上限 <input type="number" id="setLimArt" min="0"></label>
+      <label>每日語音上限（句） <input type="number" id="setLimTts" min="0"></label>
+      <p class="note">網址與密碼只存在這台裝置。上限可在 Worker 設定的範圍內調整，用到 80% 會提醒、用完會停用。</p>
     </fieldset>
     <p class="note" id="progressNote"></p>
   </div>
@@ -65,23 +73,44 @@
     <div class="done" id="done" hidden>
       <p id="doneMsg"></p>
       <div id="learned"></div>
-      <button class="primary" id="article" disabled>生成閱讀文章</button>
-      <p class="note">用今天新學的字生成一篇短文：之後串接 Cloudflare Worker＋Gemini 後啟用。</p>
+      <button class="primary" id="article" disabled>用今天的新字生成閱讀文章</button>
+      <p class="note" id="articleNote"></p>
     </div>
   </div>
+
+  <article class="reading" id="reading" hidden>
+    <div class="reading-bar">
+      <button id="closeReading">← 返回</button>
+      <label><input type="checkbox" id="showZh"> 顯示中文</label>
+    </div>
+    <h2 id="rTitle"></h2>
+    <p class="r-title-zh" id="rTitleZh"></p>
+    <div id="rBody"></div>
+    <div class="word-info" id="wordInfo" hidden></div>
+    <p class="note" id="rMissing"></p>
+    <h3>本篇新字</h3>
+    <ul class="learned" id="rWords"></ul>
+  </article>
+
+  <details class="past" id="past" hidden>
+    <summary>過去的文章</summary>
+    <ul id="pastList"></ul>
+  </details>
   <p class="note">先看韓文想意思，再按「顯示答案」，依記得的程度評分：重來（想不起來）、困難、良好、簡單。按鈕下方是下次複習的時間。</p>
 </main>
 <script src="hangul.js"></script>
 <script src="srs.js"></script>
+<script src="api.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const SETTINGS_KEY = "ko-srs-settings";
 const store = SRS.localStore();
 let vocab = [], byId = {}, words = [], state = store.load(), settings, queue, cur = null, timer = null;
+let server = { usage: null, articles: [] }, syncTimer = null, syncing = false;
 
 function loadSettings() {
-  const d = { newPerDay: 10, revPerDay: 100, level: "A" };
+  const d = { newPerDay: 10, revPerDay: 100, level: "A", limits: { article: 10, tts: 300 } };
   try { return { ...d, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) }; } catch { return d; }
 }
 function saveSettings() {
@@ -104,6 +133,7 @@ function highlight(ex, ko) {
   return esc(ex.slice(0, i)) + `<b>${esc(stem)}</b>` + esc(ex.slice(i + stem.length));
 }
 
+// ---------- 卡片 ----------
 function refresh() {
   clearTimeout(timer);
   const now = Date.now();
@@ -124,7 +154,7 @@ function refresh() {
   const c = state.cards[cur.id];
   const kind = !c ? "新字" : c.s === "review" ? "複習" : "學習中";
   $("tags").innerHTML = `<span class="tag">${kind}</span><span class="tag">${cur.level === "A" ? "初級" : "中級"}</span>`;
-  H.play(audio(cur));
+  if (!$("flash").hidden) H.play(audio(cur));
 }
 
 function showDone(day, now) {
@@ -135,11 +165,11 @@ function showDone(day, now) {
     $("doneMsg").textContent = `還有 ${queue.learning.length} 張學習中的卡片，約 ${min} 分鐘後再複習。`;
     timer = setTimeout(refresh, nextLearn - now - SRS.CFG.learnAheadMin * 60e3 + 1000);
   } else if (!pool().length) {
-    $("doneMsg").textContent = "這個範圍的單字還沒有中文翻譯（中級單字之後用 Gemini 補上）。";
+    $("doneMsg").textContent = "這個範圍的單字還沒有中文翻譯。";
   } else {
     $("doneMsg").textContent = "今天的卡片都背完了！";
   }
-  const learned = day.newIds.map((id) => byId[id]).filter(Boolean);
+  const learned = todayNew();
   $("learned").innerHTML = learned.length
     ? `<h3>今天新學的 ${learned.length} 個字</h3><ul class="learned">` +
       learned.map((w) => `<li><button class="play" data-id="${w.id}">▶</button><b>${esc(w.ko)}</b> ${esc(w.zh)}</li>`).join("") + "</ul>"
@@ -147,6 +177,12 @@ function showDone(day, now) {
   $("learned").querySelectorAll("button[data-id]").forEach((b) => {
     b.onclick = () => H.play(audio(byId[b.dataset.id]));
   });
+  updateArticleButton();
+}
+
+function todayNew() {
+  const day = state.days[SRS.dayIndex(Date.now())] || { newIds: [] };
+  return day.newIds.map((id) => byId[id]).filter(Boolean);
 }
 
 function reveal() {
@@ -164,11 +200,206 @@ function reveal() {
 function rate(r) {
   if (!cur || $("rate").hidden) return;
   const now = Date.now();
-  SRS.record(state, cur.id, r, now);
+  const before = state.cards[cur.id];
+  const card = SRS.record(state, cur.id, r, now);
   store.saveReview(state, cur.id, r, now);
+  if (API.configured()) {
+    API.queue({ id: cur.id, rating: r, ts: now, day: SRS.dayIndex(now), wasNew: !before, wasReview: before?.s === "review", card });
+    scheduleSync();
+  }
   refresh();
 }
 
+// ---------- 同步 ----------
+function setSync(text, cls = "") {
+  $("syncStatus").textContent = text;
+  $("syncStatus").className = cls;
+}
+
+function scheduleSync(ms = 3000) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, ms);
+}
+
+// 伺服器進度為準，再補上同步期間新增、尚未上傳的評分
+function applyServer(s) {
+  const next = { v: 1, cards: s.cards || {}, days: s.days || {} };
+  for (const p of API.pendingList()) {
+    next.cards[p.id] = p.card;
+    const d = (next.days[p.day] ||= { newIds: [], rev: 0 });
+    if (p.wasNew && !d.newIds.includes(p.id)) d.newIds.push(p.id);
+    if (p.wasReview) d.rev++;
+  }
+  state = next;
+  store.save(state);
+  server.articles = s.articles || [];
+  if (s.usage) server.usage = s.usage;
+  if (s.settings?.study) Object.assign(settings, s.settings.study);
+  if (s.settings?.limits) settings.limits = s.settings.limits;
+  saveSettings();
+  fillSettings();
+  words = pool();
+  renderUsage();
+  renderPast();
+  progressNote();
+  if ($("rate").hidden) refresh();
+}
+
+async function syncNow(first = false) {
+  if (!API.configured()) {
+    setSync("進度只存在這台裝置（未設定雲端同步）", "muted");
+    renderUsage();
+    return;
+  }
+  if (syncing) return scheduleSync(1000);
+  syncing = true;
+  setSync("同步中…", "muted");
+  try {
+    let s = await API.sync();
+    // 第一次連線：雲端還沒有進度、這台裝置有 → 把本機進度搬上去
+    if (first && !Object.keys(s.cards || {}).length && Object.keys(state.cards).length) {
+      s = await API.importState(state);
+    }
+    applyServer(s);
+    setSync(`已同步 ${new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`, "ok");
+  } catch (e) {
+    const n = API.pendingCount();
+    setSync(e.offline ? `離線中${n ? `，${n} 筆待上傳` : ""}` : `同步失敗：${e.message}`, "warn");
+  } finally {
+    syncing = false;
+  }
+}
+
+// ---------- 用量提醒 ----------
+function usageText(label, u) {
+  const pct = u.limit ? u.used / u.limit : 1;
+  const cls = pct >= 1 ? "full" : pct >= 0.8 ? "warn" : "";
+  return `<span class="${cls}">${label} ${u.used}/${u.limit}${pct >= 1 ? "（已用完）" : pct >= 0.8 ? "（快用完）" : ""}</span>`;
+}
+function renderUsage() {
+  const u = server.usage;
+  $("usage").innerHTML = API.configured() && u ? `今日 API：${usageText("文章", u.article)}・${usageText("語音", u.tts)}` : "";
+  updateArticleButton();
+}
+function quotaLeft(kind) {
+  const u = server.usage?.[kind];
+  return !u || u.used < u.limit;
+}
+
+// ---------- 文章 ----------
+function updateArticleButton() {
+  const n = todayNew().length;
+  let why = "";
+  if (!API.configured()) why = "到「⚙ 設定」填入 Worker 網址與通關密碼後即可使用。";
+  else if (!n) why = "今天還沒有新學的字。";
+  else if (!quotaLeft("article")) why = "今天的文章額度已用完，明天再來，或到設定調高上限。";
+  $("article").disabled = !!why;
+  $("articleNote").textContent = why || `用今天新學的 ${Math.min(n, 30)} 個字，加上已學過的字寫一篇短文。`;
+}
+
+$("article").onclick = async () => {
+  const fresh = todayNew().slice(0, 30);
+  const known = Object.entries(state.cards)
+    .filter(([id, c]) => c.s === "review" && byId[id] && !fresh.some((w) => w.id === +id))
+    .sort((a, b) => (b[1].last || 0) - (a[1].last || 0))
+    .slice(0, 300)
+    .map(([id]) => byId[id].ko);
+  $("article").disabled = true;
+  $("articleNote").textContent = "生成中，約需 10～30 秒…";
+  try {
+    const a = await API.article(fresh.map((w) => ({ id: w.id, ko: w.ko, zh: w.zh })), [...new Set(known)], settings.level);
+    if (server.usage) server.usage.article.used++;
+    server.articles.unshift({ id: a.id, created: a.created, title: a.title, words: a.words.length });
+    renderUsage();
+    renderPast();
+    showArticle(a);
+  } catch (e) {
+    $("articleNote").textContent = `生成失敗：${e.message}`;
+    $("article").disabled = false;
+  }
+};
+
+const ttsCache = new Map();
+async function playSentence(text, btn) {
+  try {
+    btn.disabled = true;
+    if (!ttsCache.has(text)) {
+      if (!quotaLeft("tts")) throw new Error("今天的語音額度已用完");
+      ttsCache.set(text, await API.tts(text));
+      if (server.usage) { server.usage.tts.used++; renderUsage(); } // 快取命中時伺服器不計，下次同步會校正
+    }
+    H.play(ttsCache.get(text));
+  } catch (e) {
+    alert(`無法播放：${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function markWords(text, used) {
+  const forms = [...new Set(used.map((u) => u.form))].sort((a, b) => b.length - a.length);
+  if (!forms.length) return esc(text);
+  // 只標示完整的詞組：前面是開頭或空白，後面是結尾、空白或標點
+  const alt = forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const re = new RegExp(`(?<=^|\\s)(?:${alt})(?=$|[\\s.,!?…~'"」』)])`, "gu");
+  let out = "", last = 0;
+  for (const m of text.matchAll(re)) {
+    const u = used.find((x) => x.form === m[0]);
+    out += esc(text.slice(last, m.index)) + `<mark data-id="${u.id}">${esc(m[0])}</mark>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+
+function showArticle(a) {
+  const info = Object.fromEntries(a.words.map((w) => [w.id, w]));
+  $("rTitle").textContent = a.title;
+  $("rTitleZh").textContent = a.titleZh || "";
+  $("rBody").innerHTML = a.sentences.map((s, i) =>
+    `<div class="sent"><button class="play" data-i="${i}" title="播放這一句">▶</button>` +
+    `<div><div class="ko">${markWords(s.ko, a.used)}</div><div class="zh">${esc(s.zh)}</div></div></div>`).join("");
+  $("rBody").querySelectorAll("button[data-i]").forEach((b) => {
+    b.onclick = () => playSentence(a.sentences[b.dataset.i].ko, b);
+  });
+  $("rBody").querySelectorAll("mark").forEach((m) => {
+    m.onclick = () => {
+      const w = byId[m.dataset.id] || info[m.dataset.id];
+      $("wordInfo").hidden = false;
+      $("wordInfo").innerHTML = `<b>${esc(w.ko)}</b>${w.pos ? `<span class="pos">${esc(w.pos)}</span>` : ""} ${esc(w.zh)}`;
+      if (byId[w.id]) H.play(audio(byId[w.id]));
+    };
+  });
+  const missing = (a.missing || []).map((id) => info[id]?.ko).filter(Boolean);
+  $("rMissing").textContent = missing.length ? `這篇沒有用到：${missing.join("、")}` : "";
+  $("rWords").innerHTML = a.words.map((w) => `<li><button class="play" data-id="${w.id}">▶</button><b>${esc(w.ko)}</b> ${esc(w.zh)}</li>`).join("");
+  $("rWords").querySelectorAll("button[data-id]").forEach((b) => {
+    b.onclick = () => byId[b.dataset.id] && H.play(audio(byId[b.dataset.id]));
+  });
+  $("wordInfo").hidden = true;
+  $("reading").hidden = false;
+  $("flash").hidden = true;
+  window.scrollTo(0, 0);
+}
+
+$("closeReading").onclick = () => {
+  $("reading").hidden = true;
+  $("flash").hidden = false;
+  refresh();
+};
+$("showZh").onchange = () => $("reading").classList.toggle("with-zh", $("showZh").checked);
+
+function renderPast() {
+  $("past").hidden = !API.configured() || !server.articles.length;
+  $("pastList").innerHTML = server.articles.map((a) =>
+    `<li><button class="link" data-id="${a.id}">${esc(a.title)}</button> <small>${new Date(a.created).toLocaleDateString("zh-TW")}・${a.words} 個新字</small></li>`).join("");
+  $("pastList").querySelectorAll("button[data-id]").forEach((b) => {
+    b.onclick = async () => {
+      try { showArticle(await API.getArticle(b.dataset.id)); } catch (e) { alert(e.message); }
+    };
+  });
+}
+
+// ---------- 設定 ----------
 function progressNote() {
   const ready = pool();
   const seen = ready.filter((w) => state.cards[w.id]).length;
@@ -177,18 +408,51 @@ function progressNote() {
   $("progressNote").textContent = `可背單字 ${ready.length} 個，已學 ${seen} 個；以每天 ${settings.newPerDay} 個新字計算，還需約 ${days} 天。`;
 }
 
+function fillSettings() {
+  $("setNew").value = settings.newPerDay;
+  $("setRev").value = settings.revPerDay;
+  $("setLevel").value = settings.level;
+  $("setLimArt").value = settings.limits.article;
+  $("setLimTts").value = settings.limits.tts;
+  const u = server.usage;
+  if (u) {
+    $("setLimArt").max = u.article.cap;
+    $("setLimTts").max = u.tts.cap;
+  }
+  $("apiUrl").value = API.conf().url || "";
+  $("apiToken").value = API.conf().token || "";
+}
+
 function applySettings() {
-  settings.newPerDay = Math.max(0, Math.min(200, parseInt($("setNew").value) || 0));
-  settings.revPerDay = Math.max(0, Math.min(2000, parseInt($("setRev").value) || 0));
+  const num = (id, max) => Math.max(0, Math.min(max, parseInt($(id).value) || 0));
+  settings.newPerDay = num("setNew", 200);
+  settings.revPerDay = num("setRev", 2000);
   settings.level = $("setLevel").value;
+  settings.limits = { article: num("setLimArt", 1000), tts: num("setLimTts", 100000) };
   saveSettings();
   words = pool();
   progressNote();
   refresh();
+  if (API.configured()) {
+    const { newPerDay, revPerDay, level, limits } = settings;
+    API.putSettings({ newPerDay, revPerDay, level }, limits).then(applyServer).catch((e) => setSync(`設定未同步：${e.message}`, "warn"));
+  }
 }
 
 $("openSettings").onclick = () => { $("settings").hidden = !$("settings").hidden; };
-["setNew", "setRev", "setLevel"].forEach((id) => { $(id).onchange = applySettings; });
+["setNew", "setRev", "setLevel", "setLimArt", "setLimTts"].forEach((id) => { $(id).onchange = applySettings; });
+$("apiSave").onclick = () => {
+  API.setConf($("apiUrl").value, $("apiToken").value);
+  syncNow(true);
+};
+$("apiClear").onclick = () => {
+  if (!confirm("清除這台裝置的 Worker 網址與通關密碼？（雲端進度不受影響）")) return;
+  API.setConf("", "");
+  server = { usage: null, articles: [] };
+  fillSettings();
+  renderPast();
+  syncNow();
+};
 $("export").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([store.export(state)], { type: "application/json" }));
@@ -200,34 +464,40 @@ $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = "";
-  if (!f || !confirm("匯入會覆蓋目前的背誦進度，確定嗎？")) return;
+  if (!f || !confirm(`匯入會覆蓋目前的背誦進度${API.configured() ? "（包含雲端）" : ""}，確定嗎？`)) return;
   try {
     state = store.import(await f.text());
+    if (API.configured()) applyServer(await API.importState(state));
     progressNote();
     refresh();
   } catch (err) {
     alert(`匯入失敗：${err.message}`);
   }
 };
+
+// ---------- 鍵盤與啟動 ----------
 $("reveal").onclick = reveal;
 $("replay").onclick = () => cur && H.play(audio(cur));
 $("playEx").onclick = () => cur && H.play(audio(cur, true));
 $("rate").querySelectorAll("button").forEach((b) => { b.onclick = () => rate(+b.dataset.r); });
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, select, textarea")) return;
+  if (e.target.closest("input, select, textarea") || !$("reading").hidden) return;
   const k = e.key.toLowerCase();
   if (k === " ") { e.preventDefault(); $("answer").hidden ? reveal() : rate(SRS.GOOD); }
-  else if ("1234".includes(k) && k) rate(+k);
+  else if ("1234".includes(k)) rate(+k);
   else if (k === "p") $("replay").click();
   else if (k === "e" && !$("answer").hidden) $("playEx").click();
 });
-// 回到分頁時重新計算（例如隔天、學習卡到期）
-document.addEventListener("visibilitychange", () => { if (!document.hidden && vocab.length) refresh(); });
+// 回到分頁時重新計算並同步（例如隔天、換裝置背過）
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !vocab.length) return;
+  if ($("rate").hidden && $("reading").hidden) refresh();
+  syncNow();
+});
+window.addEventListener("online", () => syncNow());
 
 settings = loadSettings();
-$("setNew").value = settings.newPerDay;
-$("setRev").value = settings.revPerDay;
-$("setLevel").value = settings.level;
+fillSettings();
 fetch("vocab.json")
   .then((r) => r.json())
   .then((data) => {
@@ -236,6 +506,7 @@ fetch("vocab.json")
     words = pool();
     progressNote();
     refresh();
+    syncNow(true);
   })
   .catch(() => { $("word").textContent = "單字表載入失敗"; });
 </script>

@@ -9,3 +9,4 @@ __pycache__/
 
 # 本機檢查 .dev.vars 用，不提交
 scripts/check_vars.py
+node_modules/
