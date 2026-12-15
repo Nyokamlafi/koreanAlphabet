@@ -67,13 +67,11 @@ node --test scripts/test_srs.mjs   # 間隔重複計算的測試
    - `APP_TOKEN`：自訂通關密碼，建議 20 字以上（`openssl rand -base64 24`）
 2. 本機：把上面五項寫進 `worker/.dev.vars`（已 gitignore），`python3 scripts/check_vars.py` 檢查是否都能用（只顯示結果）
 3. 本機測試：`cd worker && npm install && npx wrangler dev`（http://localhost:8787）
-4. 部署（在自己的終端機執行，金鑰不會顯示）：
-   ```bash
-   cd worker
-   npx wrangler login
-   for k in GEMINI_API_KEY GOOGLE_TTS_KEY TURSO_URL TURSO_AUTH_TOKEN APP_TOKEN; do npx wrangler secret put $k; done
-   npx wrangler deploy
-   ```
+4. 部署：Cloudflare 串接 GitHub（Workers Builds），push 到 `main` 且 `worker/` 有變動時自動部署
+   - Cloudflare 主控台 → Workers & Pages → 建立 → 匯入 Git 存放庫 → 選 `Nyokamlafi/koreanAlphabet`
+   - 專案名稱 `korean-study`（必須與 `worker/wrangler.toml` 的 `name` 相同）、正式分支 `main`、根目錄 `worker`、部署指令 `npx wrangler deploy`
+   - 建置監看路徑只包含 `worker/*`，網站的變動就不會觸發 Worker 部署
+   - Worker → 設定 → 變數和祕密：以「祕密」類型加入上面五項金鑰（不要放在建置變數）
 5. 網站「背單字 → ⚙ 設定」填入 Worker 網址與通關密碼，按「儲存並同步」。第一次同步時，若雲端還沒有進度，會把這台裝置的進度搬上去
 
 資料表在第一次請求時自動建立。非機密設定（模型、語音、允許的網址、每日上限天花板、時區）在 `worker/wrangler.toml`。
