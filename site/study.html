@@ -446,6 +446,7 @@ function fillSettings() {
     $("setLimTts").max = u.tts.cap;
   }
   $("apiUrl").value = API.conf().url || "";
+  if (API.sameOrigin) $("apiUrl").placeholder = `${location.origin}（預設，可留空）`;
   $("apiToken").value = API.conf().token || "";
 }
 

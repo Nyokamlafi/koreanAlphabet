@@ -2,7 +2,7 @@
 
 給中文使用者的韓文（한글）發音學習網站，每個字都能點擊聽發音，並附羅馬拼音與注音近似音。
 
-👉 **https://nyokamlafi.github.io/koreanAlphabet/**
+👉 **https://koreanalphabet.iansu231201.workers.dev/**（含雲端同步）・GitHub Pages：https://nyokamlafi.github.io/koreanAlphabet/
 
 ## 功能
 
@@ -70,9 +70,9 @@ node --test scripts/test_srs.mjs   # 間隔重複計算的測試
 4. 部署：Cloudflare 串接 GitHub（Workers Builds），push 到 `main` 且 `worker/` 有變動時自動部署
    - Cloudflare 主控台 → Workers & Pages → 建立 → 匯入 Git 存放庫 → 選 `Nyokamlafi/koreanAlphabet`
    - 專案名稱 `koreanalphabet`（必須與 `worker/wrangler.toml` 的 `name` 相同）、正式分支 `main`、根目錄 `worker`、部署指令 `npx wrangler deploy`
-   - 建置監看路徑只包含 `worker/*`，網站的變動就不會觸發 Worker 部署
+   - 建置監看路徑包含 `worker/*` 與 `site/*`（Worker 也提供網站，網站變動時要一起部署）
    - Worker → 設定 → 變數和祕密：以「祕密」類型加入上面五項金鑰（不要放在建置變數）
-5. 網站「背單字 → ⚙ 設定」填入 Worker 網址與通關密碼，按「儲存並同步」。第一次同步時，若雲端還沒有進度，會把這台裝置的進度搬上去
+5. Worker 網址同時是網站首頁（`site/` 由 Worker 的靜態資源提供，API 在 `/api/*`）。在 Worker 網址上開背單字頁時只需填通關密碼；在 GitHub Pages 上則填入 Worker 網址與通關密碼，按「儲存並同步」。第一次同步時，若雲端還沒有進度，會把這台裝置的進度搬上去
 
 資料表在第一次請求時自動建立。非機密設定（模型、語音、允許的網址、每日上限天花板、時區）在 `worker/wrangler.toml`。
 

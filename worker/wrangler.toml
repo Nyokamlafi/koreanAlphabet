@@ -3,6 +3,11 @@ name = "koreanalphabet"
 main = "src/index.js"
 compatibility_date = "2026-12-08"
 
+# 同一個網址提供網站：site/ 的檔案直接回傳，/api/* 才執行 Worker 程式
+[assets]
+directory = "../site"
+run_worker_first = ["/api/*"]
+
 # 記錄（Cloudflare 主控台 → Worker → 記錄）
 [observability.logs]
 enabled = true

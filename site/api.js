@@ -4,9 +4,15 @@
   const CONF_KEY = "ko-api";
   const PENDING_KEY = "ko-srs-pending";
 
+  // 網站由 Worker 提供時（不是 GitHub Pages、也不是本機預覽），API 就在同一個網址
+  const sameOrigin = !/github\.io$|^localhost$|^127\./.test(location.hostname) && location.protocol === "https:";
   const conf = () => {
-    try { return JSON.parse(localStorage.getItem(CONF_KEY)) || {}; } catch { return {}; }
+    let c = {};
+    try { c = JSON.parse(localStorage.getItem(CONF_KEY)) || {}; } catch { /* 沒有設定 */ }
+    if (!c.url && sameOrigin) c.url = location.origin;
+    return c;
   };
+  const base = (url) => url.replace(/\/+$/, "").replace(/\/api$/, "") + "/api";
   const pending = () => {
     try { return JSON.parse(localStorage.getItem(PENDING_KEY)) || []; } catch { return []; }
   };
@@ -17,7 +23,7 @@
     if (!url || !token) throw new Error("尚未設定 Worker 網址與通關密碼");
     let res;
     try {
-      res = await fetch(url.replace(/\/+$/, "") + path, {
+      res = await fetch(base(url) + path, {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
@@ -35,6 +41,7 @@
   const API = {
     configured: () => !!(conf().url && conf().token),
     conf,
+    sameOrigin,
     setConf(url, token) {
       localStorage.setItem(CONF_KEY, JSON.stringify({ url: url.trim(), token: token.trim() }));
     },

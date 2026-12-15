@@ -1,5 +1,5 @@
 // 背單字後端：保管金鑰，代為存取 Turso（背誦進度）、Gemini（閱讀文章）、Google TTS（文章語音）。
-// 所有請求都要帶 Authorization: Bearer <APP_TOKEN>。
+// 同時提供網站（site/，見 wrangler.toml 的 [assets]）；API 在 /api/*，都要帶 Authorization: Bearer <APP_TOKEN>。
 import { createClient } from "@libsql/client/web";
 
 const SCHEMA = [
@@ -373,7 +373,7 @@ async function route(req, rawEnv) {
   await ensureSchema(client);
   await checkAuth(req, env, client);
   const body = req.method === "POST" || req.method === "PUT" ? await req.json().catch(() => ({})) : null;
-  const p = url.pathname;
+  const p = url.pathname.replace(/^\/api(?=\/)/, "");
 
   if (req.method === "GET" && p === "/state") return json(await getState(client, env));
   if (req.method === "POST" && p === "/reviews") {
@@ -401,6 +401,10 @@ async function route(req, rawEnv) {
 
 export default {
   async fetch(req, env) {
+    // 網站檔案由 [assets] 直接提供；只有 /api/* 會進到這裡
+    if (!new URL(req.url).pathname.startsWith("/api/")) {
+      return new Response("Not found", { status: 404 });
+    }
     const headers = cors(req, env);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     let res;
