@@ -69,7 +69,7 @@ node --test scripts/test_srs.mjs   # 間隔重複計算的測試
 3. 本機測試：`cd worker && npm install && npx wrangler dev`（http://localhost:8787）
 4. 部署：Cloudflare 串接 GitHub（Workers Builds），push 到 `main` 且 `worker/` 有變動時自動部署
    - Cloudflare 主控台 → Workers & Pages → 建立 → 匯入 Git 存放庫 → 選 `Nyokamlafi/koreanAlphabet`
-   - 專案名稱 `korean-study`（必須與 `worker/wrangler.toml` 的 `name` 相同）、正式分支 `main`、根目錄 `worker`、部署指令 `npx wrangler deploy`
+   - 專案名稱 `korean-alphabet`（必須與 `worker/wrangler.toml` 的 `name` 相同）、正式分支 `main`、根目錄 `worker`、部署指令 `npx wrangler deploy`
    - 建置監看路徑只包含 `worker/*`，網站的變動就不會觸發 Worker 部署
    - Worker → 設定 → 變數和祕密：以「祕密」類型加入上面五項金鑰（不要放在建置變數）
 5. 網站「背單字 → ⚙ 設定」填入 Worker 網址與通關密碼，按「儲存並同步」。第一次同步時，若雲端還沒有進度，會把這台裝置的進度搬上去

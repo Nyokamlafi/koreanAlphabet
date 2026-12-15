@@ -1,6 +1,19 @@
-name = "korean-study"
+# 名稱必須與 Cloudflare 上的 Worker 專案名稱相同（Workers Builds 會檢查）
+name = "korean-alphabet"
 main = "src/index.js"
-compatibility_date = "2026-11-01"
+compatibility_date = "2026-12-08"
+
+# 記錄（Cloudflare 主控台 → Worker → 記錄）
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
 
 # 非機密設定。金鑰（GEMINI_API_KEY、GOOGLE_TTS_KEY、TURSO_URL、TURSO_AUTH_TOKEN、APP_TOKEN）
 # 本機放 worker/.dev.vars，正式環境用 `npx wrangler secret put <名稱>`。
